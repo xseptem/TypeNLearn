@@ -13,6 +13,7 @@
   --active-bg: #eef3f9;
   --warn: #b7791f;
   --mark-bg: #fff1b8;
+  --topbar-h: 3.5rem;
 
   color-scheme: light;
   font-family: 'Noto Sans JP', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
@@ -57,7 +58,16 @@ h2 { font-size: 1.2rem; margin: 0 0 0.75rem; }
 
 .app { max-width: 1200px; margin: 0 auto; padding: 0 16px 6rem; }
 .page { max-width: 860px; }
-.topbar { gap: 1.5rem; padding: 1rem 0; border-bottom: 1px solid var(--border); margin-bottom: 1rem; }
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  height: var(--topbar-h);
+  gap: 1.5rem;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 1rem;
+}
 .brand { font-weight: 600; color: var(--accent); }
 
 .row { display: flex; gap: 0.75rem; align-items: center; }
@@ -201,8 +211,8 @@ rt { font-size: 0.45em; color: var(--muted); }
 .split.collapsed .page { margin: 0 auto; }
 .sidebar {
   position: sticky;
-  top: 0.75rem;
-  max-height: calc(100vh - 1.5rem);
+  top: calc(var(--topbar-h) + 0.75rem);
+  max-height: calc(100vh - var(--topbar-h) - 1.5rem);
   overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
