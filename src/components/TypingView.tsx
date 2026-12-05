@@ -5,14 +5,40 @@ import { chars, compareLine, norm, type CharState } from '../lib/text';
 import { go } from '../lib/router';
 import { buildVocabIndex, findVocab, type VocabIndex } from '../lib/vocab';
 import { Popover } from './Popover';
-import { VocabForm } from './VocabForm';
+import { VocabForm, type WordContext } from './VocabForm';
 import { VocabCardCompact } from './VocabCard';
 
 type Pop =
   /** Text is selected: show a small toolbar, keep the selection so normal copy still works. */
-  | { kind: 'select'; word: string; anchor: DOMRect; existingId?: number }
-  | { kind: 'add'; word: string; anchor: DOMRect }
-  | { kind: 'view'; id: number; anchor: DOMRect; editing?: boolean };
+  | { kind: 'select'; word: string; anchor: DOMRect; ctx: WordContext; existingId?: number; overlap?: Vocab }
+  | { kind: 'add'; anchor: DOMRect; ctx: WordContext }
+  /** `ctx` = where the word sits in the line; `replacing` = editing a saved word to match a new selection. */
+  | { kind: 'view'; id: number; anchor: DOMRect; ctx?: WordContext; editing?: boolean; replacing?: boolean };
+
+/** Character range [start, end) of a DOM selection inside a line, using `data-i` on each character span. */
+function selectionRange(range: Range, line: string): { start: number; end: number } | null {
+  const cs = chars(line);
+  const chOf = (n: Node) => (n instanceof Element ? n : n.parentElement)?.closest<HTMLElement>('.ch[data-i]');
+  const s = chOf(range.startContainer);
+  const e = chOf(range.endContainer);
+  let start: number;
+  let end: number;
+  if (s && e && range.startContainer.nodeType === Node.TEXT_NODE && range.endContainer.nodeType === Node.TEXT_NODE) {
+    const startLen = range.startContainer.textContent?.length ?? 1;
+    start = Number(s.dataset.i) + (range.startOffset >= startLen ? 1 : 0);
+    end = Number(e.dataset.i) + (range.endOffset > 0 ? 1 : 0);
+  } else {
+    // Fallback: find the selected text in the line.
+    const text = norm(range.toString()).trim();
+    const idx = text ? line.indexOf(text) : -1;
+    if (idx === -1) return null;
+    start = chars(line.slice(0, idx)).length;
+    end = start + chars(text).length;
+  }
+  while (start < end && /\s/.test(cs[start])) start++;
+  while (end > start && /\s/.test(cs[end - 1])) end--;
+  return end > start ? { start, end } : null;
+}
 
 export function TypingView({ id }: { id: number }) {
   // `null` = not found, `undefined` = still loading.
@@ -58,16 +84,24 @@ function Typer({ passage }: { passage: Passage }) {
     const range = sel.getRangeAt(0);
     const node = range.commonAncestorContainer;
     const el = node instanceof Element ? node : node.parentElement;
-    if (!el?.closest('.target')) return; // selection spans more than one line
-    const word = norm(sel.toString()).trim();
-    if (!word) return;
+    const lineEl = el?.closest<HTMLElement>('.line[data-line]');
+    if (!el?.closest('.target') || !lineEl) return; // selection spans more than one line
+    const line = lines[Number(lineEl.dataset.line)];
+    const span = selectionRange(range, line);
+    if (!span) return;
+    const ctx: WordContext = { chars: chars(line), ...span };
+    const word = ctx.chars.slice(span.start, span.end).join('');
     const existing = vocab?.find((v) => v.word === word);
-    setPop({ kind: 'select', word, anchor: range.getBoundingClientRect(), existingId: existing?.id });
+    // A saved word that overlaps the selection: offer to fix it instead of adding a second one.
+    const overlap = existing
+      ? undefined
+      : findVocab(ctx.chars, vocabIndex).find((m) => m.start < span.end && span.start < m.end)?.vocab;
+    setPop({ kind: 'select', word, ctx, anchor: range.getBoundingClientRect(), existingId: existing?.id, overlap });
   };
 
-  const openVocab = (v: Vocab, e: MouseEvent) => {
+  const openVocab = (v: Vocab, e: MouseEvent, ctx: WordContext) => {
     e.stopPropagation();
-    setPop({ kind: 'view', id: v.id, anchor: e.currentTarget.getBoundingClientRect() });
+    setPop({ kind: 'view', id: v.id, ctx, anchor: e.currentTarget.getBoundingClientRect() });
   };
 
   const closePop = () => {
@@ -147,6 +181,7 @@ function Typer({ passage }: { passage: Passage }) {
           return (
             <div
               key={i}
+              data-line={i}
               ref={(el) => {
                 lineEls.current[i] = el;
               }}
@@ -189,9 +224,12 @@ function Typer({ passage }: { passage: Passage }) {
           onAdd={() =>
             setPop(
               pop.existingId !== undefined
-                ? { kind: 'view', id: pop.existingId, anchor: pop.anchor }
-                : { kind: 'add', word: pop.word, anchor: pop.anchor },
+                ? { kind: 'view', id: pop.existingId, anchor: pop.anchor, ctx: pop.ctx }
+                : { kind: 'add', anchor: pop.anchor, ctx: pop.ctx },
             )
+          }
+          onReplace={(v) =>
+            setPop({ kind: 'view', id: v.id, anchor: pop.anchor, ctx: pop.ctx, editing: true, replacing: true })
           }
           onClose={() => setPop(null)}
         />
@@ -219,10 +257,12 @@ function Typer({ passage }: { passage: Passage }) {
 function SelectionToolbar({
   pop,
   onAdd,
+  onReplace,
   onClose,
 }: {
   pop: Extract<Pop, { kind: 'select' }>;
   onAdd: () => void;
+  onReplace: (v: Vocab) => void;
   onClose: () => void;
 }) {
   const [copied, setCopied] = useState(false);
@@ -240,7 +280,7 @@ function SelectionToolbar({
   };
 
   const top = Math.max(8, pop.anchor.top - 44);
-  const left = Math.max(8, Math.min(pop.anchor.left, window.innerWidth - 220));
+  const left = Math.max(8, Math.min(pop.anchor.left, window.innerWidth - 340));
   const press = (fn: () => void) => (e: MouseEvent) => {
     e.preventDefault();
     fn();
@@ -249,6 +289,11 @@ function SelectionToolbar({
   return (
     <div className="sel-toolbar" style={{ top, left }} role="toolbar">
       <button onMouseDown={press(copy)}>{copied ? 'Copied!' : 'Copy'}</button>
+      {pop.overlap && (
+        <button onMouseDown={press(() => onReplace(pop.overlap!))} lang={pop.overlap.lang}>
+          Replace 「{pop.overlap.word}」
+        </button>
+      )}
       <button onMouseDown={press(onAdd)} className="primary">
         {pop.existingId !== undefined ? 'Open card' : '+ Vocab'}
       </button>
@@ -275,7 +320,8 @@ function VocabPopoverBody({
         <h3>Add to vocab</h3>
         <VocabForm
           lang={passage.lang}
-          initial={{ word: pop.word }}
+          initial={{ word: '' }}
+          context={pop.ctx}
           sourcePassageId={passage.id}
           onSaved={(id) => setPop({ kind: 'view', id, anchor: pop.anchor })}
           onCancel={onClose}
@@ -288,12 +334,13 @@ function VocabPopoverBody({
   if (pop.editing) {
     return (
       <>
-        <h3>Edit word</h3>
+        <h3 lang={v.lang}>{pop.replacing ? `Replace 「${v.word}」` : 'Edit word'}</h3>
         <VocabForm
           lang={v.lang}
           initial={v}
-          onSaved={() => setPop({ ...pop, editing: false })}
-          onCancel={() => setPop({ ...pop, editing: false })}
+          context={pop.ctx}
+          onSaved={() => setPop({ ...pop, editing: false, replacing: false })}
+          onCancel={pop.replacing ? onClose : () => setPop({ ...pop, editing: false })}
         />
       </>
     );
@@ -311,11 +358,11 @@ function TargetText({
   line: string;
   states: CharState[];
   index: VocabIndex;
-  onVocabClick: (v: Vocab, e: MouseEvent) => void;
+  onVocabClick: (v: Vocab, e: MouseEvent, ctx: WordContext) => void;
 }) {
   const cs = chars(line);
   const ch = (j: number) => (
-    <span key={j} className={`ch ${states[j]}`}>
+    <span key={j} data-i={j} className={`ch ${states[j]}`}>
       {cs[j]}
     </span>
   );
@@ -329,7 +376,10 @@ function TargetText({
       <span
         key={`v${m.start}`}
         className={`vocab status-${m.vocab.status}`}
-        onClick={(e) => window.getSelection()?.isCollapsed !== false && onVocabClick(m.vocab, e)}
+        onClick={(e) =>
+          window.getSelection()?.isCollapsed !== false &&
+          onVocabClick(m.vocab, e, { chars: cs, start: m.start, end: m.end })
+        }
       >
         {range(m.start, m.end)}
       </span>,
