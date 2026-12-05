@@ -1,7 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, type Passage } from '../db';
-import { chars, compareLine } from '../lib/text';
+import { db, type Passage, type Vocab } from '../db';
+import { chars, compareLine, norm, type CharState } from '../lib/text';
+import { buildVocabIndex, findVocab, type VocabIndex } from '../lib/vocab';
+import { Popover } from './Popover';
+import { VocabForm } from './VocabForm';
+import { VocabCardCompact } from './VocabCard';
+
+type Pop =
+  /** Text is selected: show a small toolbar, keep the selection so normal copy still works. */
+  | { kind: 'select'; word: string; anchor: DOMRect; existingId?: number }
+  | { kind: 'add'; word: string; anchor: DOMRect }
+  | { kind: 'view'; id: number; anchor: DOMRect; editing?: boolean };
 
 export function TypingView({ id }: { id: number }) {
   // `null` = not found, `undefined` = still loading.
@@ -24,6 +34,46 @@ function Typer({ passage }: { passage: Passage }) {
     return i === -1 ? lines.length : i;
   });
   const lineEls = useRef<(HTMLDivElement | null)[]>([]);
+  const [pop, setPop] = useState<Pop | null>(null);
+
+  const vocab = useLiveQuery(() => db.vocab.where('lang').equals(lang).toArray(), [lang]);
+  const vocabIndex = useMemo(() => buildVocabIndex(vocab ?? []), [vocab]);
+
+  // Hide the selection toolbar once the selection goes away.
+  const popKind = pop?.kind;
+  useEffect(() => {
+    if (popKind !== 'select') return;
+    const onSel = () => {
+      if (window.getSelection()?.isCollapsed !== false) setPop(null);
+    };
+    document.addEventListener('selectionchange', onSel);
+    return () => document.removeEventListener('selectionchange', onSel);
+  }, [popKind]);
+
+  /** Selecting text in a reference line shows the Copy / + Vocab toolbar. */
+  const onTargetMouseUp = () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    const node = range.commonAncestorContainer;
+    const el = node instanceof Element ? node : node.parentElement;
+    if (!el?.closest('.target')) return; // selection spans more than one line
+    const word = norm(sel.toString()).trim();
+    if (!word) return;
+    const existing = vocab?.find((v) => v.word === word);
+    setPop({ kind: 'select', word, anchor: range.getBoundingClientRect(), existingId: existing?.id });
+  };
+
+  const openVocab = (v: Vocab, e: MouseEvent) => {
+    e.stopPropagation();
+    setPop({ kind: 'view', id: v.id, anchor: e.currentTarget.getBoundingClientRect() });
+  };
+
+  const closePop = () => {
+    setPop(null);
+    window.getSelection()?.removeAllRanges();
+    document.querySelector<HTMLTextAreaElement>('.type-input')?.focus({ preventScroll: true });
+  };
 
   // Save progress (debounced), and flush when leaving the page.
   const latest = useRef(typed);
@@ -63,16 +113,21 @@ function Typer({ passage }: { passage: Passage }) {
     <section>
       <div className="row between">
         <h1 lang={lang}>{passage.title}</h1>
-        <button className="btn ghost" onClick={restart}>
-          Restart
-        </button>
+        <div className="row">
+          <a className="btn ghost" href={`#/p/${passage.id}/edit`}>
+            Edit text
+          </a>
+          <button className="btn ghost" onClick={restart}>
+            Restart
+          </button>
+        </div>
       </div>
       <div className="progress" aria-label={`${doneCount} of ${lines.length} lines`}>
         <div style={{ width: `${(doneCount / lines.length) * 100}%` }} />
       </div>
       <p className="muted small">
         Type each line underneath it. <kbd>Enter</kbd> next line · <kbd>Shift</kbd>+<kbd>Enter</kbd> previous ·
-        click any line to jump to it.
+        click any line to jump to it · <b>select a word</b> in the grey text to add it to your vocab.
       </p>
 
       <div className="lines">
@@ -86,14 +141,13 @@ function Typer({ passage }: { passage: Passage }) {
                 lineEls.current[i] = el;
               }}
               className={`line${isActive ? ' active' : ''}${r.perfect ? ' perfect' : r.finished ? ' finished' : ''}`}
-              onClick={() => !isActive && setActive(i)}
+              onClick={() => {
+                // Don't jump lines when the click was the end of a text selection.
+                if (!isActive && window.getSelection()?.isCollapsed !== false) setActive(i);
+              }}
             >
-              <div className="target" lang={lang}>
-                {chars(line).map((c, j) => (
-                  <span key={j} className={`ch ${r.states[j]}`}>
-                    {c}
-                  </span>
-                ))}
+              <div className="target" lang={lang} onMouseUp={onTargetMouseUp}>
+                <TargetText line={line} states={r.states} index={vocabIndex} onVocabClick={openVocab} />
                 {r.extra > 0 && <span className="ch extra">+{r.extra}</span>}
               </div>
               {isActive ? (
@@ -118,8 +172,162 @@ function Typer({ passage }: { passage: Passage }) {
       </div>
 
       {finished && <Summary results={results} onRestart={restart} />}
+
+      {pop?.kind === 'select' && (
+        <SelectionToolbar
+          pop={pop}
+          onAdd={() =>
+            setPop(
+              pop.existingId !== undefined
+                ? { kind: 'view', id: pop.existingId, anchor: pop.anchor }
+                : { kind: 'add', word: pop.word, anchor: pop.anchor },
+            )
+          }
+          onClose={() => setPop(null)}
+        />
+      )}
+
+      {pop && pop.kind !== 'select' && (
+        <Popover anchor={pop.anchor} onClose={closePop}>
+          <VocabPopoverBody
+            pop={pop}
+            vocab={vocab ?? []}
+            passage={passage}
+            setPop={setPop}
+            onClose={closePop}
+          />
+        </Popover>
+      )}
     </section>
   );
+}
+
+/**
+ * Small floating bar above a selection. Buttons use onMouseDown + preventDefault
+ * so clicking them doesn't clear the selection (⌘C keeps working too).
+ */
+function SelectionToolbar({
+  pop,
+  onAdd,
+  onClose,
+}: {
+  pop: Extract<Pop, { kind: 'select' }>;
+  onAdd: () => void;
+  onClose: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const copy = async () => {
+    await navigator.clipboard.writeText(pop.word);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1200);
+  };
+
+  const top = Math.max(8, pop.anchor.top - 44);
+  const left = Math.max(8, Math.min(pop.anchor.left, window.innerWidth - 220));
+  const press = (fn: () => void) => (e: MouseEvent) => {
+    e.preventDefault();
+    fn();
+  };
+
+  return (
+    <div className="sel-toolbar" style={{ top, left }} role="toolbar">
+      <button onMouseDown={press(copy)}>{copied ? 'Copied!' : 'Copy'}</button>
+      <button onMouseDown={press(onAdd)} className="primary">
+        {pop.existingId !== undefined ? 'Open card' : '+ Vocab'}
+      </button>
+    </div>
+  );
+}
+
+function VocabPopoverBody({
+  pop,
+  vocab,
+  passage,
+  setPop,
+  onClose,
+}: {
+  pop: Exclude<Pop, { kind: 'select' }>;
+  vocab: Vocab[];
+  passage: Passage;
+  setPop: (p: Pop) => void;
+  onClose: () => void;
+}) {
+  if (pop.kind === 'add') {
+    return (
+      <>
+        <h3>Add to vocab</h3>
+        <VocabForm
+          lang={passage.lang}
+          initial={{ word: pop.word }}
+          sourcePassageId={passage.id}
+          onSaved={(id) => setPop({ kind: 'view', id, anchor: pop.anchor })}
+          onCancel={onClose}
+        />
+      </>
+    );
+  }
+  const v = vocab.find((x) => x.id === pop.id);
+  if (!v) return <p className="muted">This word was deleted.</p>;
+  if (pop.editing) {
+    return (
+      <>
+        <h3>Edit word</h3>
+        <VocabForm
+          lang={v.lang}
+          initial={v}
+          onSaved={() => setPop({ ...pop, editing: false })}
+          onCancel={() => setPop({ ...pop, editing: false })}
+        />
+      </>
+    );
+  }
+  return <VocabCardCompact vocab={v} onEdit={() => setPop({ ...pop, editing: true })} />;
+}
+
+/** Reference line: per-character typing colours, with vocab words wrapped in a clickable underline. */
+function TargetText({
+  line,
+  states,
+  index,
+  onVocabClick,
+}: {
+  line: string;
+  states: CharState[];
+  index: VocabIndex;
+  onVocabClick: (v: Vocab, e: MouseEvent) => void;
+}) {
+  const cs = chars(line);
+  const ch = (j: number) => (
+    <span key={j} className={`ch ${states[j]}`}>
+      {cs[j]}
+    </span>
+  );
+  const range = (from: number, to: number) => Array.from({ length: to - from }, (_, k) => ch(from + k));
+
+  const out = [];
+  let i = 0;
+  for (const m of findVocab(cs, index)) {
+    out.push(...range(i, m.start));
+    out.push(
+      <span
+        key={`v${m.start}`}
+        className={`vocab status-${m.vocab.status}`}
+        onClick={(e) => window.getSelection()?.isCollapsed !== false && onVocabClick(m.vocab, e)}
+      >
+        {range(m.start, m.end)}
+      </span>,
+    );
+    i = m.end;
+  }
+  out.push(...range(i, cs.length));
+  return <>{out}</>;
 }
 
 function LineInput(props: {

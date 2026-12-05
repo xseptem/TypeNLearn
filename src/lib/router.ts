@@ -3,16 +3,22 @@ import { useEffect, useState } from 'react';
 export type Route =
   | { name: 'home' }
   | { name: 'new' }
-  | { name: 'type'; id: number };
+  | { name: 'type'; id: number }
+  | { name: 'edit'; id: number }
+  | { name: 'vocab'; id?: number };
 
 function parse(hash: string): Route {
   if (hash === '#/new') return { name: 'new' };
-  const m = hash.match(/^#\/p\/(\d+)$/);
+  let m = hash.match(/^#\/p\/(\d+)$/);
   if (m) return { name: 'type', id: Number(m[1]) };
+  m = hash.match(/^#\/p\/(\d+)\/edit$/);
+  if (m) return { name: 'edit', id: Number(m[1]) };
+  m = hash.match(/^#\/vocab(?:\/(\d+))?$/);
+  if (m) return { name: 'vocab', id: m[1] ? Number(m[1]) : undefined };
   return { name: 'home' };
 }
 
-/** Tiny hash router: '#/', '#/new', '#/p/:id'. Refreshing keeps you on the same page. */
+/** Tiny hash router: '#/', '#/new', '#/p/:id', '#/vocab', '#/vocab/:id'. */
 export function useRoute(): Route {
   const [route, setRoute] = useState(() => parse(location.hash));
   useEffect(() => {
