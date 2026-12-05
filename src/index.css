@@ -195,9 +195,11 @@ rt { font-size: 0.45em; color: var(--muted); }
 .badge.status-learning { color: var(--warn); }
 .badge.status-known { color: var(--ok); }
 
-/* ---- Vocab page ---- */
-.vocab-page { display: grid; grid-template-columns: 300px 1fr; gap: 1.25rem; align-items: start; }
-.vocab-tree {
+/* ---- Sidebar layout (passages + vocab) ---- */
+.split { position: relative; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.split.collapsed { grid-template-columns: minmax(0, 1fr); }
+.split.collapsed .page { margin: 0 auto; }
+.sidebar {
   position: sticky;
   top: 0.75rem;
   max-height: calc(100vh - 1.5rem);
@@ -207,6 +209,20 @@ rt { font-size: 0.45em; color: var(--muted); }
   border-radius: 10px;
   padding: 0.75rem;
 }
+.sidebar-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; }
+.sidebar-head h2 { flex: 1; font-size: 0.95rem; margin: 0; }
+/* Sits in the empty left margin so it doesn't push the content down. */
+.expand { position: absolute; top: 0.5rem; left: 0; }
+
+.passage-nav { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.passage-nav a { display: block; padding: 0.4rem 0.5rem; border-radius: 6px; }
+.passage-nav a:hover { background: var(--bg); }
+.passage-nav a.selected { background: var(--active-bg); }
+.passage-nav .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-progress { height: 3px; background: var(--border); border-radius: 2px; margin-top: 0.3rem; overflow: hidden; }
+.mini-progress > div { height: 100%; background: var(--accent); }
+
+/* ---- Vocab tree ---- */
 .vocab-tree .search {
   width: 100%;
   font: inherit;
@@ -244,7 +260,6 @@ rt { font-size: 0.45em; color: var(--muted); }
 .vocab-tree li a:hover { background: var(--bg); }
 .vocab-tree li a.selected { background: var(--active-bg); }
 .tree-word { flex-shrink: 0; }
-.tree-meaning { font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--accent); }
 .dot.status-learning { background: var(--warn); }
@@ -295,8 +310,9 @@ rt { font-size: 0.45em; color: var(--muted); }
 .btn.on-wrong { background: var(--bad); border-color: var(--bad); color: var(--accent-text); }
 
 @media (max-width: 720px) {
-  .vocab-page { grid-template-columns: 1fr; }
-  .vocab-tree { position: static; max-height: 40vh; }
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { position: static; max-height: 40vh; }
+  .expand { position: static; margin-bottom: 0.5rem; }
   .word-xl { font-size: 2rem; }
 }
 

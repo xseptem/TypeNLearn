@@ -1,11 +1,13 @@
 import { useRoute } from './lib/router';
-import { PassageList } from './components/PassageList';
+import { Home, PassageSidebar } from './components/PassageList';
 import { EditPassage, NewPassage } from './components/NewPassage';
 import { TypingView } from './components/TypingView';
 import { VocabPage } from './components/VocabPage';
+import { SplitLayout } from './components/SplitLayout';
 
 export default function App() {
   const route = useRoute();
+  const passageId = route.name === 'type' || route.name === 'edit' ? route.id : undefined;
   return (
     <div className="app">
       <header className="topbar row">
@@ -25,13 +27,23 @@ export default function App() {
         {route.name === 'vocab' ? (
           <VocabPage selectedId={route.id} />
         ) : (
-          // Reading-width column, left-aligned so it lines up with the top bar.
-          <div className="page">
-            {route.name === 'home' && <PassageList />}
-            {route.name === 'new' && <NewPassage />}
-            {route.name === 'edit' && <EditPassage key={route.id} id={route.id} />}
-            {route.name === 'type' && <TypingView key={route.id} id={route.id} />}
-          </div>
+          <SplitLayout
+            id="passages"
+            title="Passages"
+            actions={
+              <a className="btn icon" href="#/new" title="New passage">
+                +
+              </a>
+            }
+            sidebar={<PassageSidebar selectedId={passageId} />}
+          >
+            <div className="page">
+              {route.name === 'home' && <Home />}
+              {route.name === 'new' && <NewPassage />}
+              {route.name === 'edit' && <EditPassage key={route.id} id={route.id} />}
+              {route.name === 'type' && <TypingView key={route.id} id={route.id} />}
+            </div>
+          </SplitLayout>
         )}
       </main>
     </div>

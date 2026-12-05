@@ -4,6 +4,7 @@ import { db, deleteVocab, STATUSES, type Passage, type Vocab } from '../db';
 import { go } from '../lib/router';
 import { formatDate } from '../lib/vocab';
 import { SentencePractice } from './SentencePractice';
+import { SplitLayout } from './SplitLayout';
 import { Ruby, SpeakButton } from './VocabCard';
 import { VocabForm } from './VocabForm';
 
@@ -80,9 +81,8 @@ export function VocabPage({ selectedId }: { selectedId?: number }) {
 
   const selected = vocab?.find((v) => v.id === selectedId);
 
-  return (
-    <div className="vocab-page">
-      <aside className="vocab-tree">
+  const tree = (
+    <div className="vocab-tree">
         <input
           className="search"
           type="search"
@@ -117,23 +117,23 @@ export function VocabPage({ selectedId }: { selectedId?: number }) {
                     <span lang={v.lang} className="tree-word">
                       {v.word}
                     </span>
-                    <span className="muted tree-meaning">{v.meaning}</span>
                   </a>
                 </li>
               ))}
             </ul>
           </details>
         ))}
-      </aside>
-
-      <div className="vocab-main">
-        {selected ? (
-          <VocabDetail key={selected.id} vocab={selected} passages={passages ?? []} />
-        ) : (
-          <p className="muted">{selectedId ? 'Word not found.' : 'Select a word on the left.'}</p>
-        )}
-      </div>
     </div>
+  );
+
+  return (
+    <SplitLayout id="vocab" title="Vocab" sidebar={tree} collapsible={false}>
+      {selected ? (
+        <VocabDetail key={selected.id} vocab={selected} passages={passages ?? []} />
+      ) : (
+        <p className="muted">{selectedId ? 'Word not found.' : 'Select a word on the left.'}</p>
+      )}
+    </SplitLayout>
   );
 }
 

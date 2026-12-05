@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, type Passage, type Vocab } from '../db';
 import { chars, compareLine, norm, type CharState } from '../lib/text';
+import { go } from '../lib/router';
 import { buildVocabIndex, findVocab, type VocabIndex } from '../lib/vocab';
 import { Popover } from './Popover';
 import { VocabForm } from './VocabForm';
@@ -105,6 +106,12 @@ function Typer({ passage }: { passage: Passage }) {
     setActive(0);
   };
 
+  const remove = async () => {
+    if (!confirm(`Delete "${passage.title}"? Your vocab words are kept.`)) return;
+    await db.passages.delete(passage.id);
+    go('/');
+  };
+
   const results = lines.map((l, i) => compareLine(l, typed[i]));
   const doneCount = results.filter((r) => r.finished).length;
   const finished = active >= lines.length;
@@ -119,6 +126,9 @@ function Typer({ passage }: { passage: Passage }) {
           </a>
           <button className="btn ghost" onClick={restart}>
             Restart
+          </button>
+          <button className="btn ghost" onClick={remove}>
+            Delete
           </button>
         </div>
       </div>
